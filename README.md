@@ -191,11 +191,41 @@ The API is built to run as a private service behind one dashboard, and the contr
 - **Migrating existing rows.** Deployments created before encryption hold plaintext in `access_token_encrypted`. Such rows still work (the server logs a warning once) until you run `npm run encrypt-tokens`, which rewrites them in place inside a transaction and is safe to re-run.
 - **Database TLS is verified.** In production the pool connects with certificate verification on. Provide the provider's CA as `DATABASE_SSL_CA`, or, as a last resort, set `DATABASE_SSL_ALLOW_SELF_SIGNED=true`, which disables verification and is logged as a warning at every start.
 
+## Does it work? The backtest
+
+`npm run backtest` replays each creative's history one day at a time, shows the engine only what it could have seen that day, and checks the first alert against what happened next. An alert is right if CTR falls 15% below the creative's launch week, held as a 7-day average, within 14 days of the alert.
+
+On a **simulated** portfolio (1,000 creatives, 60 days, seed 7):
+
+| Rule | Right when it fires | Declines caught | Fired before ROAS fell |
+|---|---|---|---|
+| Any alert, as the engine fires today | 11% | 100% | 99% |
+| Alert diagnosed as a creative problem | 23% | 100% | 83% |
+| **Candidate:** 14+ days of history and at least moderate CTR evidence | 73% | 99% | 31% |
+| Fatigued only | 66% | 83% | 22% |
+| Simple rule: CTR 15% under launch, 3 days running | 93% | 98% | 21% |
+
+What this says:
+
+- **The engine warns far too easily.** Nearly every creative gets a warning, usually in its first two weeks, when the windows are only a few days long and normal noise clears the half-threshold. "Catches everything, early" is mostly a side effect of that.
+- **Most of it is fixable with numbers the engine already computes.** The candidate rule holds warnings until there is enough history and the drop stands out from noise. It was chosen on seed 7; on seeds 1 to 5 it was right 73% to 78% of the time, against 12% to 13% for the current rule. The engine does not use it yet.
+- **Precision costs lead time.** The rules that are usually right tend to fire one to four days after ROAS has already dropped, because ROAS falls as soon as clicks do.
+- **The half-life forecast is not usable at the first alert.** It was early by a median of 19 days, and within a week of the truth 7% of the time.
+
+Two cautions. These creatives are simulated, so the figures depend on the assumed mix of outcomes and noise, which the command prints; they compare rules with each other and do not predict results on a real account. And the simple rule is measured against a similar definition of decline, which flatters it.
+
+To score a real account, export `daily_metrics` and pass it in. Creatives paused early have no "what happened next", so they count as too recent to judge.
+
+```bash
+psql $DATABASE_URL -c "\copy (SELECT m.creative_id, c.platform, m.metric_date, m.impressions, m.ctr, m.cvr, m.roas, m.frequency FROM daily_metrics m JOIN creatives c ON c.id = m.creative_id) TO 'daily.csv' CSV HEADER"
+npm run backtest -- --csv daily.csv
+```
+
 ## Known limits
 
 - **The decay model is deliberately simple.** Exponential decay against a self-baseline is legible and defensible; it is not a survival model and it does not decompose seasonality. That is a conscious first cut — a model a marketer cannot explain is a model a marketer will not act on. A hazard model with covariates is the honest next step, once there is enough labelled rotation history to validate one against.
 - **Thresholds are global, not learned.** They should eventually be fit per account and per objective. Right now they are informed defaults, not fitted parameters.
-- **No holdout.** The system asserts a verdict and a CTR half-life but does not yet score itself against what actually happened. The measurement I would build next: log every prediction, compare it to the realised decay, and publish precision at the alert level — an alerting product that never grades itself is asking for trust it has not earned.
+- **Graded only on simulated data.** The [backtest](#does-it-work-the-backtest) scores alerts and the half-life forecast, but has not been run on a real account. The live service does not log its predictions against outcomes either.
 - **A warning is not always about the creative.** Fatigue requires CTR to be slipping, so a sold-out size, a broken checkout or a pricier auction cannot be called fatigue. They still raise a `warning` (something needs a human) and still alert; the diagnosis (`post_click_problem`, `cost_pressure`, `isCreativeProblem: false`) and a `keep` recommendation say the creative is not the thing to change.
 - **Evidence strength is reported, not enforced.** `diagnose()` says whether a drop is strong, moderate or weak evidence against the creative's own day-to-day noise, but a metric that crosses its threshold on a noisy, low-volume history raises the same verdict as one that crosses cleanly. `confidence` does not cover this either: it counts days, not impressions.
 - **The baseline can include the start of the decline.** Everything before the recent window is baseline, so a creative that began sliding before that window has a baseline that is already lower than its real peak, which understates the drop. It also means the windows are fixed positions in the history, not a detected change point.
