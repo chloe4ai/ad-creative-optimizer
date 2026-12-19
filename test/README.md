@@ -54,10 +54,11 @@ each pattern the demo illustrates appears at least once; the sample set contains
 creative with no CTR half-life and a healthy one with one; `needsAction` holds every warning
 and fatigued creative; and a different `now` changes dates and nothing else.
 
-The remaining files pin the hardening rather than the model:
+The remaining files pin the backtest and the hardening:
 
 | File | What it pins |
 |---|---|
+| `backtest.test.js` | The answer key worked out by hand; that the replay never sees later days; that an alert with too little history after it is unresolved, not wrong; the Wilson interval; CSV input. |
 | `auth.test.js` | The `x-api-key` middleware over real HTTP: no key, wrong key, a prefix of the key and the key plus one byte are all `401`; the right key passes under any header casing; `/health` needs none. |
 | `tokenCrypto.test.js` | AES-256-GCM round trip, a fresh IV per call, authentication failure on a wrong key or a flipped ciphertext byte, legacy plaintext passthrough with a single warning, key parsing (hex or base64, exactly 32 bytes). |
 | `config.test.js` | `API_KEY` is required and may not be a placeholder; `FRONTEND_ORIGIN` must be bare origins; database TLS verifies certificates by default in production and only skips verification behind an explicit flag that warns. |
