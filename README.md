@@ -75,6 +75,15 @@ This is the whole rule, as implemented in `FatiguePredictor.predict()`. Nothing 
 | `healthy` | Neither | `keep` |
 | `unknown` | Fewer than 3 days with impressions | `keep` |
 
+**Alerts are stricter than the status.** A status shows on the dashboard; Slack and email wait until all of these hold (`meetsAlertRule()`):
+
+- the status is `warning` or `fatigued`;
+- there are at least 14 days with impressions;
+- CTR's recent average is down by more than 7.5%;
+- that CTR drop is at least `moderate` evidence, meaning it stands out from this creative's own day-to-day noise (see [Diagnosis](#diagnosis)).
+
+After that it alerts once per decline, and again only if the status changes or the projected days to the CTR half-life halve between two syncs. A return to `healthy` ends the decline.
+
 **Confidence** is a function of *N* and nothing else: 0.5 under 7 days, 0.7 under 14, 0.85 under 30, 0.95 from 30 days. It says how much history the comparison rests on. It does not look at volume or variance, so it is not a probability that the verdict is right.
 
 ### The CTR half-life projection
@@ -124,7 +133,7 @@ The two bold rows are the reason this exists. A worn-out creative loses the clic
 - **Syncs daily creative-level performance** on a cron and stores it in Postgres.
 - **Scores each creative** — status, per-metric change vs. its own baseline, the CTR half-life projection (`fatigueDate`, `daysRemaining`), confidence, and a recommendation.
 - **Diagnoses the decline** — which signal led, which pattern it fits, whether it is a creative problem at all, and what to do about it (`diagnose()`).
-- **Alerts before the drop lands** via Slack webhook or email, so the rotation happens on a plan instead of in a panic.
+- **Alerts on clear declines** via Slack webhook or email: two weeks of history and a CTR drop that stands out from noise. In the [backtest](#does-it-work-the-backtest) most alerts come a day or two after ROAS has started to fall, not before.
 
 ## How it fits together
 
@@ -199,18 +208,18 @@ On a **simulated** portfolio (1,000 creatives, 60 days, seed 7):
 
 | Rule | Right when it fires | Declines caught | Fired before ROAS fell |
 |---|---|---|---|
-| Any alert, as the engine fires today | 11% | 100% | 99% |
-| Alert diagnosed as a creative problem | 23% | 100% | 83% |
-| **Candidate:** 14+ days of history and at least moderate CTR evidence | 73% | 99% | 31% |
+| **The alert rule:** 14+ days of history and at least moderate CTR evidence | 73% | 99% | 31% |
+| Any warning or fatigued status (the alert rule until December 2026) | 11% | 100% | 99% |
+| Status diagnosed as a creative problem | 23% | 100% | 83% |
 | Fatigued only | 66% | 83% | 22% |
 | Simple rule: CTR 15% under launch, 3 days running | 93% | 98% | 21% |
 
 What this says:
 
-- **The engine warns far too easily.** Nearly every creative gets a warning, usually in its first two weeks, when the windows are only a few days long and normal noise clears the half-threshold. "Catches everything, early" is mostly a side effect of that.
-- **Most of it is fixable with numbers the engine already computes.** The candidate rule holds warnings until there is enough history and the drop stands out from noise. It was chosen on seed 7; on seeds 1 to 5 it was right 73% to 78% of the time, against 12% to 13% for the current rule. The engine does not use it yet.
+- **A status alone is too easy to trip.** Nearly every creative gets a warning, usually in its first two weeks, when the windows are only a few days long and normal noise clears the half-threshold. "Catches everything, early" is mostly a side effect of that. So a status shows on the dashboard but does not alert by itself.
+- **The alert rule removes most of the false alarms** using numbers the engine already computed. It was chosen on seed 7; on seeds 1 to 5 it was right 73% to 78% of the time, against 12% to 13% for the status alone.
 - **Precision costs lead time.** The rules that are usually right tend to fire one to four days after ROAS has already dropped, because ROAS falls as soon as clicks do.
-- **The half-life forecast is not usable at the first alert.** It was early by a median of 19 days, and within a week of the truth 7% of the time.
+- **The half-life forecast is not usable at the first alert.** Among creatives whose CTR did halve, it was late by a median of 33 days, and within a week of the truth 6% of the time.
 
 Two cautions. These creatives are simulated, so the figures depend on the assumed mix of outcomes and noise, which the command prints; they compare rules with each other and do not predict results on a real account. And the simple rule is measured against a similar definition of decline, which flatters it.
 
@@ -226,8 +235,9 @@ npm run backtest -- --csv daily.csv
 - **The decay model is deliberately simple.** Exponential decay against a self-baseline is legible and defensible; it is not a survival model and it does not decompose seasonality. That is a conscious first cut — a model a marketer cannot explain is a model a marketer will not act on. A hazard model with covariates is the honest next step, once there is enough labelled rotation history to validate one against.
 - **Thresholds are global, not learned.** They should eventually be fit per account and per objective. Right now they are informed defaults, not fitted parameters.
 - **Graded only on simulated data.** The [backtest](#does-it-work-the-backtest) scores alerts and the half-life forecast, but has not been run on a real account. The live service does not log its predictions against outcomes either.
-- **A warning is not always about the creative.** Fatigue requires CTR to be slipping, so a sold-out size, a broken checkout or a pricier auction cannot be called fatigue. They still raise a `warning` (something needs a human) and still alert; the diagnosis (`post_click_problem`, `cost_pressure`, `isCreativeProblem: false`) and a `keep` recommendation say the creative is not the thing to change.
-- **Evidence strength is reported, not enforced.** `diagnose()` says whether a drop is strong, moderate or weak evidence against the creative's own day-to-day noise, but a metric that crosses its threshold on a noisy, low-volume history raises the same verdict as one that crosses cleanly. `confidence` does not cover this either: it counts days, not impressions.
+- **A warning is not always about the creative.** Fatigue requires CTR to be slipping, so a sold-out size, a broken checkout or a pricier auction cannot be called fatigue. They still show as a `warning` on the dashboard, but they do not alert; the diagnosis (`post_click_problem`, `cost_pressure`, `isCreativeProblem: false`) and a `keep` recommendation say the creative is not the thing to change.
+- **Some real problems never alert.** A creative under 14 days old, a sold-out product, or a Meta audience over the frequency cap whose CTR has not moved yet shows only on the dashboard. A 10-day flash sale can burn out without a message.
+- **Evidence strength gates alerts, not the status.** `diagnose()` says whether a drop is strong, moderate or weak evidence against the creative's own day-to-day noise, but a metric that crosses its threshold on a noisy, low-volume history gets the same status as one that crosses cleanly. `confidence` does not cover this either: it counts days, not impressions.
 - **The baseline can include the start of the decline.** Everything before the recent window is baseline, so a creative that began sliding before that window has a baseline that is already lower than its real peak, which understates the drop. It also means the windows are fixed positions in the history, not a detected change point.
 - **Frequency is only read from Meta, and the cap assumes a frequency the adapter does not yet supply.** The caps are meant as average impressions per person over the life of the ad, which is how the demo data is generated (cumulative since launch). The Meta adapter (`src/adapters/meta.js`) requests `frequency` and reads it off each row of a date-ranged insights report, but a per-row value from such a report describes that row's date range, not the run since launch. So against a live account the frequency rule compares a short-period number with a lifetime cap. For the cap to mean what it says, the adapter needs to request a cumulative (since launch) or rolling 7-day frequency and the cap needs to be stated for that same period. Platforms that report nothing fall back to the metric triad alone.
 - **The CTR half-life is a CTR statement.** It is not when ROAS breaks even or when the status changes, and the first-window-to-last-window rate behind it lags a decline that started late. `diagnose().projection` gives the range; the stored `days_remaining` is the single engine number.

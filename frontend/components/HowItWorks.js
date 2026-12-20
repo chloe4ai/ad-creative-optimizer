@@ -686,6 +686,12 @@ export default function HowItWorks({ onSelectCreative, isDemo = true }) {
           ))}
         </ol>
 
+        <p className="mt-4 max-w-3xl text-sm text-gray-700">
+          <strong className="text-gray-900">A status is not yet an alert.</strong> Slack and email stay quiet until a
+          Warning or Fatigued creative has at least {T.alertMinDays} days of history, CTR is down at least{' '}
+          {whole(T.ctrDropPercent / 2)}, and that drop stands out from its normal day-to-day swings.
+        </p>
+
         <dl className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4 text-sm">
           <div>
             <dt className="font-medium text-gray-900">What &quot;past its threshold&quot; means</dt>
@@ -936,8 +942,8 @@ export default function HowItWorks({ onSelectCreative, isDemo = true }) {
             They have not been learned from data.
           </li>
           <li>
-            <strong className="text-gray-900">It does not grade itself.</strong> Projections are not yet compared with
-            what happened afterwards, so there is no measured precision for the alerts.
+            <strong className="text-gray-900">Alerts are graded on simulated data only.</strong> The backtest replays
+            simulated creatives and checks each alert against what happened next. It has not been run on a real account.
           </li>
           <li>
             <strong className="text-gray-900">Frequency is only reported by Meta.</strong> On other platforms the cause
@@ -945,14 +951,17 @@ export default function HowItWorks({ onSelectCreative, isDemo = true }) {
           </li>
           <li>
             <strong className="text-gray-900">A warning is not always about the creative.</strong> Fatigued needs CTR
-            to be slipping, so a broken landing page or a more expensive auction cannot produce it. They do still raise
-            a Warning, because something needs a human; the diagnosis says it is not the creative and the
-            recommendation is to keep it.
+            to be slipping, so a broken landing page or a more expensive auction cannot produce it. They still show as
+            a Warning on the dashboard, with a recommendation to keep the creative, but they do not send an alert.
           </li>
           <li>
             <strong className="text-gray-900">No significance gate on the verdict.</strong> The detail view shows how
-            strong the evidence is that a metric moved by more than day-to-day noise, but weak evidence does not block
-            a verdict. Low-volume creatives deserve a second look.
+            strong the evidence is that a metric moved by more than day-to-day noise. Weak evidence blocks an alert, but
+            not a Warning or Fatigued status. Low-volume creatives deserve a second look.
+          </li>
+          <li>
+            <strong className="text-gray-900">New creatives do not alert.</strong> Under {T.alertMinDays} days of history,
+            even a steep, clear drop only shows as a status. Watch short campaigns on the dashboard.
           </li>
           <li>
             <strong className="text-gray-900">Confidence is history length only.</strong> The confidence figure rises

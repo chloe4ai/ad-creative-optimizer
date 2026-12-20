@@ -11,7 +11,9 @@ export class AlertService {
   async checkAndAlert(creative, currentMetrics, previousPrediction) {
     const prediction = this.predictor.predict(currentMetrics, { platform: creative.platform });
 
-    const shouldAlert = this.predictor.shouldAlert(prediction, previousPrediction);
+    const diagnosis = this.predictor.diagnose(prediction, currentMetrics);
+
+    const shouldAlert = this.predictor.shouldAlert(prediction, previousPrediction, diagnosis);
 
     if (shouldAlert) {
       const alert = this.formatAlert(creative, prediction, currentMetrics);

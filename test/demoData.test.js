@@ -123,9 +123,11 @@ test('needsAction holds every warning and fatigued creative, fatigued first', { 
   const firstWarning = needsAction.findIndex((r) => r.status === 'warning');
   assert.ok(needsAction.slice(firstWarning).every((r) => r.status === 'warning'), 'a fatigued creative is listed after a warning');
 
-  // One alert per flagged creative, with the diagnosis attached.
-  assert.equal(state.alerts.length, flagged.length);
-  assert.equal(state.dashboard.todayAlerts, flagged.length);
+  // Alerts are the flagged creatives that also pass the alert rule. Flash Sale Countdown is
+  // only 10 days old; the other three that stay quiet have a flat CTR.
+  assert.deepEqual(state.alerts.map((a) => a.creative_name).sort(),
+    ['Gear Sale Banner A', 'New User Acquisition', 'Retargeting Loop V2']);
+  assert.equal(state.dashboard.todayAlerts, state.alerts.length);
   for (const alert of state.alerts) {
     const row = state.rows.find((r) => r.id === alert.creativeId);
     assert.equal(alert.pattern_label, row.pattern_label);
