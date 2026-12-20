@@ -90,7 +90,7 @@ test('SyncService: falls back to the account platform when the adapter omits cre
   assert.equal(result.prediction.status, 'healthy');
 });
 
-test('SyncService: the same frequency on Meta is fatigued and alerts', async () => {
+test('SyncService: the same frequency on Meta is stored as fatigued, but CTR is flat so nothing is sent', async () => {
   const db = stubDb();
   const adapterFactory = stubAdapterFactory(
     [{ id: 'm1', platform: 'meta', name: 'Meta creative', type: 'image' }],
@@ -101,10 +101,32 @@ test('SyncService: the same frequency on Meta is fatigued and alerts', async () 
   const [result] = await sync.syncAccount('meta', { accountId: 'act_1' });
   assert.equal(result.prediction.metricsChange.frequency.limit, 5);
   assert.equal(result.prediction.status, 'fatigued');
-  const alerts = insertedAlerts(db);
-  assert.equal(alerts.length, 1);
-  assert.equal(alerts[0].params[1], 'fatigue_detected');
-  assert.match(alerts[0].params[3], /Meta creative: fatigued by the rule.*Audience saturated/);
+  assert.equal(insertedPredictions(db)[0][4], 'fatigued');
+  assert.equal(insertedAlerts(db).length, 0);
+});
+
+test('SyncService: a clear CTR decline alerts once, including when the status was already warning', async () => {
+  const decline = flatDays(2).map((d, i) => (i < 7 ? d : { ...d, clicks: 35, ctr: 0.035 }));
+  const run = async (previousPrediction) => {
+    const db = stubDb({ previousPrediction });
+    const adapterFactory = stubAdapterFactory([{ id: 'm2', platform: 'meta', name: 'Sliding', type: 'image' }], { m2: decline });
+    const [result] = await new SyncService(db, { adapterFactory }).syncAccount('meta', { accountId: 'act_1' });
+    assert.equal(result.prediction.status, 'warning');
+    return { db, alerts: insertedAlerts(db), days: result.prediction.daysRemaining };
+  };
+
+  const first = await run(null);
+  assert.equal(first.alerts.length, 1);
+  assert.equal(first.alerts[0].params[1], 'fatigue_warning');
+  assert.match(first.alerts[0].params[3], /Sliding: warning\./);
+
+  const before = { status: 'warning', days_remaining: first.days };
+  assert.equal((await run({ ...before, last_alert_type: null })).alerts.length, 1, 'in warning before, never alerted');
+  assert.equal((await run({ ...before, last_alert_type: 'fatigue_warning' })).alerts.length, 0, 'already alerted');
+
+  // The lookup goes by platform + the platform's own id, not by our integer key.
+  const lookup = first.db.calls.find((c) => /FROM predictions p/.test(c.sql));
+  assert.deepEqual(lookup.params, ['meta', 'm2']);
 });
 
 test('SyncService.syncAllAccounts queries active accounts and maps DB columns', async () => {
@@ -134,7 +156,7 @@ test('SyncService.syncAllAccounts queries active accounts and maps DB columns', 
 test('SyncService.getPreviousPrediction normalizes the snake_case DB row', async () => {
   const db = stubDb({ previousPrediction: { status: 'warning', days_remaining: 12, confidence: '0.700' } });
   const sync = new SyncService(db, {});
-  const previous = await sync.getPreviousPrediction('x');
+  const previous = await sync.getPreviousPrediction('google', 'x');
   assert.equal(previous.daysRemaining, 12);
   assert.equal(previous.status, 'warning');
   assert.equal(previous.confidence, 0.7);

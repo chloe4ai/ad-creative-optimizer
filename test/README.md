@@ -29,7 +29,8 @@ failed that way:
 | Days remaining | The window-level change is converted to a daily decay rate before extrapolating. It used to be extrapolated as if it were a daily rate, compressing the forecast by roughly the length of the window — a 15% weekly decline predicted fatigue in 4 days instead of about 30. |
 | Degenerate input | CTR falling to zero and missing metric fields return finite numbers. A flat or rising series returns `fatigueDate: null, daysRemaining: null` ("stable") instead of a made-up 14 days. |
 | Input hygiene | pg `DECIMAL` strings are coerced to numbers, rows are sorted by date, zero-impression days are dropped, and fewer than 3 non-empty days returns `unknown`. Date math is UTC, so results do not depend on the runner's time zone. |
-| Sync path | `SyncService` passes the creative's platform to the model (a Google creative at frequency 6 is not `fatigued`), reads active accounts with plain SQL, and normalizes the previous prediction row before deciding whether to alert. |
+| Alert rule | A status alone does not alert. It takes 14 days of history, CTR slipping, and a drop that stands out from the creative's own noise. A creative already in `warning` still alerts on the first day it qualifies, then stays quiet until the status changes or the half-life halves. |
+| Sync path | `SyncService` passes the creative's platform to the model (a Google creative at frequency 6 is not `fatigued`), reads active accounts with plain SQL, looks up the previous prediction by platform and platform id, and normalizes that row before deciding whether to alert. |
 
 The diagnosis is a second way to be wrong quietly: a confident sentence about the cause is
 worse than no sentence if it names the wrong one. `diagnose.test.js` builds each series from
@@ -41,7 +42,7 @@ out by hand:
 | Patterns | One synthetic series per pattern code, including the two that are not creative problems: CVR down with CTR flat is `post_click_problem`, and CPM up 30% with CTR and CVR flat is `cost_pressure` with `lead: 'cpm'`. The same CTR decline is `creative_wearout` with rising Meta frequency and `click_erosion` without it. |
 | Lead signal | Frequency over the cap leads; otherwise the metric with the longest run below its line, ties going to the one furthest past its own threshold. |
 | Signal detail | `state` (past, bending, holding, improving), `thresholdValue = baseline x (1 - threshold)`, and `crossedIndex` / `crossedDate` equal to the first day of the trailing run, also when rows arrive newest first. |
-| Evidence | The same 25% CTR drop is `strong` on 100,000 impressions a day and `weak` on 200. The verdict is the same in both cases: evidence is reported, it does not gate the status. |
+| Evidence | The same 25% CTR drop is `strong` on 100,000 impressions a day and `weak` on 200. The verdict is the same in both cases: evidence gates the alert, not the status. |
 | Frequency | `reported: false` with every field null when all rows are 0 (never a made-up 0 against a cap), first day over the cap, days to the cap at the current slope. |
 | Definition and projection | Window, baseline days and required run for 3 to 40 days of history; `projection.engineDays` is `prediction.daysRemaining`; no days and a `note` when CTR is not declining, whatever the status. |
 | Verdict vs. diagnosis | Fatigue needs CTR to be slipping: a post-click problem returns `status: 'warning'` with recommendation `keep`, and across a sweep of metric combinations a fatigued verdict is never diagnosed as "not the creative". |
@@ -52,7 +53,7 @@ out by hand:
 rows carry a frequency; the engine scores the ten samples 3 healthy, 5 warning, 2 fatigued;
 each pattern the demo illustrates appears at least once; the sample set contains a fatigued
 creative with no CTR half-life and a healthy one with one; `needsAction` holds every warning
-and fatigued creative; and a different `now` changes dates and nothing else.
+and fatigued creative, and `alerts` only the three that pass the alert rule; and a different `now` changes dates and nothing else.
 
 The remaining files pin the backtest and the hardening:
 

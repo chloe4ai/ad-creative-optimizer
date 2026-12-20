@@ -213,45 +213,80 @@ test('置信度随数据量单调不降', () => {
   assert.equal(p.calculateConfidence(60), 0.95);
 });
 
-test('shouldAlert：首次预测、状态变化、寿命腰斩时触发', () => {
+/** predict + diagnose, the pair shouldAlert() needs. */
+const judge = (rows, platform) => {
   const p = new FatiguePredictor();
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 20 }, null), true);
-  assert.equal(
-    p.shouldAlert({ status: 'warning', daysRemaining: 20 }, { status: 'healthy', daysRemaining: 20 }),
-    true
-  );
-  assert.equal(
-    p.shouldAlert({ status: 'warning', daysRemaining: 8 }, { status: 'warning', daysRemaining: 20 }),
-    true
-  );
-  assert.equal(
-    p.shouldAlert({ status: 'warning', daysRemaining: 18 }, { status: 'warning', daysRemaining: 20 }),
-    false
-  );
-});
+  const prediction = p.predict(rows, { platform });
+  const diagnosis = p.diagnose(prediction, rows);
+  return { p, prediction, diagnosis, meets: p.meetsAlertRule(prediction, diagnosis) };
+};
 
-test('shouldAlert never fires for healthy or unknown', () => {
-  const p = new FatiguePredictor();
-  for (const status of ['healthy', 'unknown']) {
-    assert.equal(p.shouldAlert({ status, daysRemaining: 20 }, null), false);
-    assert.equal(p.shouldAlert({ status, daysRemaining: 2 }, { status: 'warning', daysRemaining: 20 }), false);
-    assert.equal(p.shouldAlert({ status, daysRemaining: null }, { status, daysRemaining: 20 }), false);
+test('alert rule: a clear CTR drop alerts from day 14, not before', () => {
+  for (const n of [4, 10, 13]) {
+    const r = judge(series(n, 0.4));
+    assert.equal(r.prediction.status, 'warning', `n=${n}: the status still shows`);
+    assert.equal(r.meets, false, `n=${n}`);
   }
+  assert.equal(judge(series(14, 0.4)).meets, true);
 });
 
-test('shouldAlert normalizes a snake_case DB row before comparing', () => {
+test('alert rule: a drop inside the creative\'s own noise does not alert', () => {
+  // Same average drop (10%) twice; only the second stands out from the day-to-day swings.
+  const wobble = (swing) => series(14, 0.1).map((d, i) => ({ ...d, ctr: d.ctr * ((i % 7) % 2 ? 1 + swing : 1 - swing) }));
+  const noisy = judge(wobble(0.3));
+  const clean = judge(wobble(0.02));
+  assert.equal(noisy.prediction.status, 'warning');
+  assert.equal(noisy.diagnosis.signals.ctr.evidence.level, 'weak');
+  assert.equal(noisy.meets, false);
+  assert.equal(clean.meets, true);
+});
+
+test('alert rule: CTR has to be slipping, whatever the status', () => {
+  const overCap = judge(flat(21, 6), 'meta');
+  assert.equal(overCap.prediction.status, 'fatigued');
+  assert.equal(overCap.meets, false, 'frequency over the cap alone');
+  const postClick = judge(Array.from({ length: 21 }, (_, i) => (i < 14 ? day(0.05) : day(0.05, 0.015, 2))));
+  assert.equal(postClick.prediction.status, 'warning');
+  assert.equal(postClick.meets, false, 'CVR and ROAS down, CTR flat');
+  const rising = judge(Array.from({ length: 14 }, (_, i) => day(0.03 + i * 0.002, i < 7 ? 0.03 : 0.015)));
+  assert.equal(rising.prediction.status, 'warning');
+  assert.equal(rising.meets, false, 'strong evidence that CTR rose is not a reason to alert');
+});
+
+test('alert rule: healthy, unknown and missing input never alert', () => {
   const p = new FatiguePredictor();
-  // pg returns predictions rows with days_remaining, not daysRemaining
-  const dbRow = { status: 'warning', days_remaining: 20, confidence: '0.850' };
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 8 }, dbRow), true);
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 18 }, dbRow), false);
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 8 }, { ...dbRow, days_remaining: '20' }), true);
-  // null (stable) on either side is not a "halving"
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: null }, dbRow), false);
-  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 3 }, { ...dbRow, days_remaining: null }), false);
-  assert.deepEqual(FatiguePredictor.normalizePrediction(dbRow), {
-    status: 'warning', daysRemaining: 20, fatigueDate: null, confidence: 0.85, recommendation: null,
-  });
+  assert.equal(judge(flat(20)).meets, false);
+  assert.equal(judge(flat(2)).meets, false);
+  assert.equal(p.meetsAlertRule(null, null), false);
+  assert.equal(p.shouldAlert({ status: 'warning', daysRemaining: 2 }, null), false, 'no diagnosis, no alert');
+});
+
+test('shouldAlert: once per decline, again on a new status or a halved half-life', () => {
+  const { p, prediction, diagnosis } = judge(series(14, 0.25));
+  const days = prediction.daysRemaining;
+  assert.ok(days > 2);
+  const after = (previous) => p.shouldAlert(prediction, previous, diagnosis);
+  assert.equal(after(null), true, 'first time scored');
+  assert.equal(after({ status: 'warning', daysRemaining: days, alertedStatus: 'warning' }), false, 'already told them');
+  assert.equal(after({ status: 'warning', daysRemaining: days * 2 + 1, alertedStatus: 'warning' }), true, 'half-life halved');
+  assert.equal(after({ status: 'fatigued', daysRemaining: days, alertedStatus: 'fatigued' }), true, 'status changed');
+  // null (stable) last time is not a "halving"
+  assert.equal(after({ status: 'warning', daysRemaining: null, alertedStatus: 'warning' }), false);
+});
+
+test('shouldAlert: a creative that was already in warning still alerts the day it meets the rule', () => {
+  const { p, prediction, diagnosis } = judge(series(14, 0.25));
+  // Same status as the last sync, but no alert has gone out yet: it was too young, or too noisy.
+  assert.equal(p.shouldAlert(prediction, { status: 'warning', days_remaining: prediction.daysRemaining, last_alert_type: null }, diagnosis), true);
+});
+
+test('normalizePrediction reads a snake_case DB row, including the last alert', () => {
+  const dbRow = { status: 'warning', days_remaining: '20', confidence: '0.850', last_alert_type: 'fatigue_warning' };
+  const expected = { status: 'warning', daysRemaining: 20, fatigueDate: null, confidence: 0.85, recommendation: null, alertedStatus: 'warning' };
+  assert.deepEqual(FatiguePredictor.normalizePrediction(dbRow), expected);
+  assert.deepEqual(FatiguePredictor.normalizePrediction(expected), expected, 'normalizing twice changes nothing');
+  assert.equal(FatiguePredictor.normalizePrediction({ ...dbRow, last_alert_type: 'fatigue_detected' }).alertedStatus, 'fatigued');
+  assert.equal(FatiguePredictor.normalizePrediction({ ...dbRow, last_alert_type: null }).alertedStatus, null);
 });
 
 test('平均值算的是各天的算术平均', () => {

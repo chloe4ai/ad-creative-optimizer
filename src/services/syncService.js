@@ -41,7 +41,7 @@ export class SyncService {
         });
 
         // 检查是否需要预警
-        const previousPrediction = await this.getPreviousPrediction(creative.id);
+        const previousPrediction = await this.getPreviousPrediction(creative.platform || platform, creative.id);
         const { alert } = await this.alertService.checkAndAlert(
           { ...creative, platform: creative.platform || platform },
           dailyMetrics,
@@ -91,14 +91,29 @@ export class SyncService {
 
   /**
    * 获取上一次的预测结果（用于比较）
+   * creativeId is the ad platform's id; predictions and alerts are keyed by our own, so go
+   * through creatives. last_alert_type is the latest fatigue alert since the creative was
+   * last healthy: a recovery ends the episode, and the next decline may alert again.
    */
-  async getPreviousPrediction(creativeId) {
+  async getPreviousPrediction(platform, creativeId) {
     const result = await this.db.query(
-      `SELECT * FROM predictions
-       WHERE creative_id = $1
-       ORDER BY predicted_at DESC
+      `SELECT p.*, (
+         SELECT a.alert_type FROM alerts a
+         WHERE a.creative_id = p.creative_id
+           AND a.alert_type IN ('fatigue_warning', 'fatigue_detected')
+           AND a.created_at > COALESCE(
+             (SELECT MAX(h.predicted_at) FROM predictions h
+              WHERE h.creative_id = p.creative_id AND h.status = 'healthy'),
+             '-infinity'::timestamp)
+         ORDER BY a.created_at DESC
+         LIMIT 1
+       ) AS last_alert_type
+       FROM predictions p
+       JOIN creatives c ON c.id = p.creative_id
+       WHERE c.platform = $1 AND c.creative_id = $2
+       ORDER BY p.predicted_at DESC
        LIMIT 1`,
-      [creativeId]
+      [platform, creativeId]
     );
     // DB 行是 snake_case（days_remaining），统一成预测结果的形状再比较
     return FatiguePredictor.normalizePrediction(result.rows[0]);

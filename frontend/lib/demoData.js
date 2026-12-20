@@ -347,9 +347,9 @@ export const buildDemoState = (now = new Date()) => {
     .sort((a, b) => (order[a.status] - order[b.status])
       || ((a.days_remaining ?? Infinity) - (b.days_remaining ?? Infinity)));
 
-  // shouldAlert() fires for every warning/fatigued creative on its first prediction.
+  // Fewer than needsAction: a status shows on the dashboard, an alert has to pass the alert rule.
   const alerts = creatives
-    .filter(({ prediction }) => predictor.shouldAlert(prediction, null))
+    .filter(({ prediction, diagnosis }) => predictor.shouldAlert(prediction, null, diagnosis))
     .sort((a, b) => (a.prediction.status === b.prediction.status ? 0 : a.prediction.status === 'fatigued' ? -1 : 1))
     .map(({ spec, prediction, diagnosis }, i) => ({
       id: `alert_${spec.id}_${syncedAt.getTime()}`,

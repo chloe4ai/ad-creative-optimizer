@@ -171,10 +171,10 @@ export default function Dashboard({ stats, onSelectCreative, onShowMethod }) {
           <div className={`text-4xl font-bold ${Number(stats.todayAlerts) > 0 ? 'text-red-600' : 'text-gray-900'}`}>
             {stats.todayAlerts ?? 0}
           </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusColors.fatigued}`}>{fatiguedCount} fatigued</span>
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusColors.warning}`}>{warningCount} warning</span>
-          </div>
+          <p className="mt-2 text-sm text-gray-500">
+            {fatiguedCount + warningCount} creatives have a fatigued or warning status. Only those with enough history and a
+            clear CTR drop raise an alert.
+          </p>
         </div>
 
         {/* Quick Stats */}

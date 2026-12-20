@@ -19,6 +19,9 @@ export class FatiguePredictor {
       // diagnose() 用的两个分类阈值
       cpmRisePercent: 0.15,       // CPM 上涨 15% 以上才算「竞价变贵」
       frequencyNearCapShare: 0.6, // 频次达到上限的 60% 且仍在上升，算「重复曝光」证据
+      // meetsAlertRule(): what a status needs before it interrupts anyone
+      alertMinDays: 14,
+      alertEvidence: ['moderate', 'strong'],
     };
   }
 
@@ -703,21 +706,29 @@ export class FatiguePredictor {
   }
 
   /**
-   * 检查是否应该触发预警
+   * Is this status worth interrupting someone for? Stricter than the status itself, which
+   * still shows on the dashboard. Needs a warning or fatigued status, two full weeks of
+   * history, CTR among the metrics slipping, and a CTR drop that stands out from this
+   * creative's own day-to-day noise. `npm run backtest` grades exactly this method.
    */
-  shouldAlert(prediction, previousPrediction) {
-    // healthy / unknown 不需要人处理，不发预警
-    if (!prediction || prediction.status === 'healthy' || prediction.status === 'unknown') {
-      return false;
-    }
+  meetsAlertRule(prediction, diagnosis) {
+    if (!prediction || (prediction.status !== 'warning' && prediction.status !== 'fatigued')) return false;
+    if (!diagnosis?.definition || !diagnosis.signals) return false;
+    return diagnosis.definition.historyDays >= this.thresholds.alertMinDays
+      && this.clickSignalInvolved(prediction.metricsChange)
+      && this.thresholds.alertEvidence.includes(diagnosis.signals.ctr.evidence.level);
+  }
+
+  /**
+   * Send an alert now? The rule has to hold, and it has to be news: compared with the last
+   * alert of this decline, not the last status. A creative can sit in `warning` for days
+   * before it meets the rule, and that first qualifying day must still alert.
+   */
+  shouldAlert(prediction, previousPrediction, diagnosis) {
+    if (!this.meetsAlertRule(prediction, diagnosis)) return false;
 
     const previous = FatiguePredictor.normalizePrediction(previousPrediction);
-    if (!previous) return true;
-
-    // 状态变化时触发
-    if (prediction.status !== previous.status) {
-      return true;
-    }
+    if (!previous || prediction.status !== previous.alertedStatus) return true;
 
     // 距离疲劳天数减少超过50%时触发（任一方为 null = 趋势平稳，不比较）
     const current = prediction.daysRemaining;
@@ -738,12 +749,15 @@ export class FatiguePredictor {
     const rawDays = row.daysRemaining !== undefined ? row.daysRemaining : row.days_remaining;
     const days = rawDays === null || rawDays === undefined ? null : Number(rawDays);
     const rawConfidence = row.confidence;
+    const alertedAs = { fatigue_warning: 'warning', fatigue_detected: 'fatigued' };
     return {
       status: row.status,
       daysRemaining: Number.isFinite(days) ? days : null,
       fatigueDate: row.fatigueDate ?? row.fatigue_date ?? null,
       confidence: rawConfidence === null || rawConfidence === undefined ? null : Number(rawConfidence),
       recommendation: row.recommendation ?? null,
+      // Status of the last alert since the creative was last healthy; null = none sent yet.
+      alertedStatus: row.alertedStatus ?? alertedAs[row.last_alert_type] ?? null,
     };
   }
 }

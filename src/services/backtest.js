@@ -30,18 +30,16 @@ export function crossingDay(values, level, { launchDays, smoothDays } = DEFAULTS
   return null;
 }
 
+// The rule the service alerts on, and the status it used to alert on.
+export const ALERT_RULE = 'Alert rule: 14+ days and at least moderate CTR evidence';
+export const STATUS_RULE = 'Any warning or fatigued status (the old alert rule)';
+
 // Each rule answers: given the rows up to today, alert or not?
 const engineRule = (accept) => (seen, ctx) => accept(ctx.verdict(seen));
 export const RULES = {
-  'Any alert (warning or fatigued)': engineRule((v) => v.alerting),
-  'Alert diagnosed as a creative problem': engineRule((v) => v.alerting && v.creativeProblem),
-  // Candidate, not what the engine does today: hold warnings until there are 14 days of
-  // history and the CTR drop stands out from this creative's own day-to-day noise.
-  'Candidate: 14+ days and at least moderate CTR evidence': (seen, { verdict }) => {
-    if (seen.length < 14) return false;
-    const { alerting, ctrSlipping, ctrEvidence } = verdict(seen);
-    return alerting && ctrSlipping && (ctrEvidence === 'moderate' || ctrEvidence === 'strong');
-  },
+  [ALERT_RULE]: engineRule((v) => v.meetsAlertRule),
+  [STATUS_RULE]: engineRule((v) => v.alerting),
+  'Status diagnosed as a creative problem': engineRule((v) => v.alerting && v.creativeProblem),
   'Fatigued only': engineRule((v) => v.prediction.status === 'fatigued'),
   // The one-line rule a media buyer could keep in a spreadsheet.
   'Simple rule: CTR 15% under launch, 3 days running': (seen, { opts }) => {
@@ -75,8 +73,7 @@ export function replayCreative({ id, platform, rows: raw }, options = {}) {
         prediction,
         alerting,
         creativeProblem: diagnosis?.pattern.isCreativeProblem === true,
-        ctrSlipping: alerting && engine.clickSignalInvolved(prediction.metricsChange),
-        ctrEvidence: diagnosis?.signals.ctr.evidence.level,
+        meetsAlertRule: engine.meetsAlertRule(prediction, diagnosis),
       });
     }
     return cache.get(seen.length);
@@ -147,7 +144,7 @@ export function backtest(histories, options = {}) {
   const errors = [];
   let missed = 0;
   for (const r of replays) {
-    const a = r.alerts['Any alert (warning or fatigued)'];
+    const a = r.alerts[ALERT_RULE];
     if (!a || !Number.isFinite(a.daysRemaining)) continue;
     const forecast = a.day + a.daysRemaining;
     if (r.truth.ctrHalf !== null) errors.push(forecast - r.truth.ctrHalf);

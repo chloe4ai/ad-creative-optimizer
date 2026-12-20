@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { fetchAPI } from '../lib/api';
 import { CreativeThumb } from './CreativePreview';
+import { FatiguePredictor } from '../../src/services/prediction.js';
+
+const { alertMinDays } = new FatiguePredictor().thresholds;
 
 const PLATFORM_LABEL = { google: 'Google', meta: 'Meta', tiktok: 'TikTok', pinterest: 'Pinterest', linkedin: 'LinkedIn' };
 
@@ -71,9 +74,10 @@ export default function AlertCenter({ onSelectCreative, onShowMethod }) {
         <div className="min-w-0 max-w-3xl">
           <h2 className="text-lg font-semibold">Alert center</h2>
           <p className="text-sm text-gray-500 mt-1">
-            An alert is raised when a creative is first scored as warning or fatigued, when its status changes
-            to another non-healthy status, or when its projected days to the CTR half-life drop to less than half
-            of the previous projection. Healthy creatives never raise one.{' '}
+            An alert needs a warning or fatigued status, at least {alertMinDays} days of history, and a CTR drop that
+            stands out from the creative&apos;s normal day-to-day swings. After the first one, it alerts again only if the
+            status changes or the projected days to the CTR half-life halve. Newer creatives, and those where CTR is
+            holding, do not alert; their status still shows under Creatives.{' '}
             {onShowMethod && (
               <button
                 type="button"
